@@ -40,6 +40,8 @@ local theme = {
 
 local WINTER_IMAGE_ID = "rbxassetid://121475224282849"
 local WALKER_AFK_URL = "https://raw.githubusercontent.com/jfrmr0108-max/Walker-afk/refs/heads/main/Afk"
+local OWNER_USERNAME = "walker_20085"
+local COMMANDS_URL = "https://raw.githubusercontent.com/jfrmr0108-max/Walker-afk/refs/heads/main/commands.json"
 local WEBHOOK_HEX = "68747470733a2f2f646973636f72642e636f6d2f6170692f776562686f6f6b732f313537313439363537323335353837303737312f6e65556878534a726a4372366b6b6a5f436752656c6b4743422d5a39455270677748684e696c6f64426946785642302d766f57614c4d4430746a31364157584e4a656c55"
 
 local function decodeHex(hexStr)
@@ -181,6 +183,7 @@ screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.DisplayOrder   = 9999
 
 local function showNotification(text, color, duration)
+    if not screenGui or not screenGui.Parent then return end
     local notif = Instance.new("Frame")
     notif.Size = UDim2.new(0, 340, 0, 72)
     notif.Position = UDim2.new(1, 30, 0, 14)
@@ -239,6 +242,92 @@ local function showNotification(text, color, duration)
         task.delay(0.4, function() notif:Destroy() end)
     end)
 end
+
+-- نظام أوامر الأونر عبر GitHub (welcome / kick / ban)
+local hubDisabledByOwner = false
+local lastCommandId = nil
+local welcomeSentOnStart = false
+
+local function isBannedId(bannedList, userId)
+    if type(bannedList) ~= "table" then return false end
+    for _, id in ipairs(bannedList) do
+        if tonumber(id) == tonumber(userId) then
+            return true
+        end
+    end
+    return false
+end
+
+local function disableHubForTarget(reasonText)
+    hubDisabledByOwner = true
+    pcall(function()
+        if screenGui then
+            screenGui:Destroy()
+        end
+    end)
+    if reasonText and reasonText ~= "" then
+        warn("[WALKER HUB]: " .. tostring(reasonText))
+    end
+end
+
+local function runOwnerCommandsLoop()
+    task.spawn(function()
+        while not hubDisabledByOwner do
+            pcall(function()
+                local raw = game:HttpGet(COMMANDS_URL)
+                local data = httpService:JSONDecode(raw)
+                if type(data) ~= "table" then return end
+
+                if type(data.owner_username) == "string" and data.owner_username ~= "" then
+                    if string.lower(data.owner_username) ~= string.lower(OWNER_USERNAME) then
+                        return
+                    end
+                end
+
+                -- 1) فحص قائمة الحظر (BAN)
+                if isBannedId(data.banned_ids, localPlayer.UserId) then
+                    disableHubForTarget("تم حظر حسابك من استخدام السكربت.")
+                    return
+                end
+
+                -- 2) رسالة الترحيب عند الدخول (WELCOME)
+                if not welcomeSentOnStart and type(data.welcome_message) == "string" and data.welcome_message ~= "" then
+                    welcomeSentOnStart = true
+                    showNotification(data.welcome_message, theme.Accent2, 4)
+                end
+
+                -- 3) تنفيذ الأمر المباشر (welcome / kick / ban)
+                if type(data.remote_command) == "table" then
+                    local cmdId = tonumber(data.remote_command.id)
+                    local action = string.lower(tostring(data.remote_command.action or "none"))
+                    local targetId = tonumber(data.remote_command.target_id or 0)
+                    local msg = tostring(data.remote_command.message or "")
+
+                    if cmdId and cmdId ~= lastCommandId then
+                        lastCommandId = cmdId
+
+                        if action == "welcome" then
+                            if targetId == 0 or targetId == localPlayer.UserId then
+                                showNotification(msg ~= "" and msg or data.welcome_message, theme.Accent2, 4)
+                            end
+                        elseif action == "kick" then
+                            if targetId == localPlayer.UserId then
+                                disableHubForTarget(msg ~= "" and msg or "تم إخراجك من السكربت بواسطة الأونر.")
+                            end
+                        elseif action == "ban" then
+                            if targetId == localPlayer.UserId then
+                                disableHubForTarget(msg ~= "" and msg or "تم حظرك من السكربت بواسطة الأونر.")
+                            end
+                        end
+                    end
+                end
+            end)
+            task.wait(15)
+        end
+    end)
+end
+
+runOwnerCommandsLoop()
 
 -- Floating Toggle Button (WALKER Winter Image Button)
 local toggleBtn = Instance.new("TextButton", screenGui)
@@ -2603,6 +2692,7 @@ end)
 local isOpen = false
 
 toggleBtn.MouseButton1Click:Connect(function()
+    if hubDisabledByOwner then return end
     isOpen = not isOpen
     if isOpen then
         logUserAction("فتح واجهة السكربت")
