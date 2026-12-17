@@ -1,0 +1,76 @@
+-- هذا الكود يوضع في رابط Raw الخاص بمضاد AFK
+return function(opts)
+    opts = opts or {}
+    local players = game:GetService("Players")
+    local runService = game:GetService("RunService")
+    local virtualUser = game:GetService("VirtualUser")
+    local virtualInputManager = game:GetService("VirtualInputManager")
+    local localPlayer = players.LocalPlayer
+
+    local notify = opts.notify or function(msg)
+        print("[WALKER AntiAFK]: " .. tostring(msg))
+    end
+
+    local api = {}
+    api.Active = false
+    api.IdleSeconds = 0
+
+    local heartbeatConn = nil
+    local idledConn = nil
+    local lastInputTick = os.time()
+
+    -- منع الطرد عند حدث Idled الرسمي في Roblox
+    idledConn = localPlayer.Idled:Connect(function()
+        if not api.Active then return end
+        pcall(function()
+            virtualUser:CaptureController()
+            virtualUser:ClickButton2(Vector2.new())
+        end)
+        if opts.onPreventKick then
+            pcall(opts.onPreventKick, api.IdleSeconds)
+        end
+    end)
+
+    -- نبضة إضافية كل فترة محددة (افتراضي 240 ثانية)
+    function api.Start(interval)
+        if api.Active then return end
+        api.Active = true
+        lastInputTick = os.time()
+        local waitInterval = interval or 240
+
+        if heartbeatConn then heartbeatConn:Disconnect() end
+        heartbeatConn = runService.Heartbeat:Connect(function()
+            if not api.Active then return end
+            if os.time() - lastInputTick >= waitInterval then
+                lastInputTick = os.time()
+                pcall(function()
+                    virtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+                    task.wait(0.05)
+                    virtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+                end)
+            end
+        end)
+
+        notify("تم تفعيل مضاد AFK (Raw)")
+    end
+
+    function api.Stop()
+        if not api.Active then return end
+        api.Active = false
+        if heartbeatConn then
+            heartbeatConn:Disconnect()
+            heartbeatConn = nil
+        end
+        notify("تم إيقاف مضاد AFK")
+    end
+
+    function api.Destroy()
+        api.Stop()
+        if idledConn then
+            idledConn:Disconnect()
+            idledConn = nil
+        end
+    end
+
+    return api
+end
